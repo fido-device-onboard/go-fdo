@@ -123,8 +123,13 @@
   signature check already binds it to the Owner key). go-fdo's own tests use
   go-fdo-generated certs, which is why this was never seen. fdo-uefi-rs is
   not affected (issuers are matched by signature only).
-- [ ] **Owner side never checks `ProveDevice20.hashPrev2`** (Errata 1 made it
+- [x] **Owner side never checks `ProveDevice20.hashPrev2`** (Errata 1 made it
   well-defined; the device side checks `hashPrev`). `to2_server_v200.go`.
+  FIXED 2026-11-18 (uncommitted here; upstream in #285 as 94ba43b): Owner
+  stores hash[HelloDeviceAck20] (`TO2SessionState.SetHelloDeviceAckHash`,
+  sqlite `to2_hello_ack_hashes`) and rejects a mismatch;
+  `TestOwnerChecksHashPrev2FDO20`. Same commit: server ErrorMessages send
+  EMErrorCID 0, not null (Errata 1 E4; `completeErrMsg`).
 - [ ] **Owner does not reassemble a ServiceInfo value split across
   messages** (found 2026-10-14 with standalone `payload-log-*`). The device
   chunker (`serviceinfo.ChunkReader`) splits a KV value wherever a
