@@ -65,7 +65,7 @@ func (s1 *Sign1[P, A]) Sign(key crypto.Signer, payload *P, additionalData A, opt
 	s1.Protected[AlgLabel] = int64(algID)
 	body, err := newEmptyOrSerializedMap(s1.Protected)
 	if err != nil {
-		return fmt.Errorf("error marshaling signature protected body: %W", err)
+		return fmt.Errorf("error marshaling signature protected body: %w", err)
 	}
 
 	// Set protectedRaw to match what would be produced by unmarshaling,
@@ -174,12 +174,14 @@ func (s1 Sign1[P, A]) Verify(key crypto.PublicKey, payload *P, additionalData A)
 	case *ecdsa.PublicKey:
 		// Decode signature following RFC8152 8.1.
 		n := (pub.Params().N.BitLen() + 7) / 8
+		if len(s1.Signature) != 2*n {
+			return false, nil
+		}
 		r := new(big.Int).SetBytes(s1.Signature[:n])
 		s := new(big.Int).SetBytes(s1.Signature[n:])
 		return ecdsa.Verify(pub, digest, r, s), nil
 
 	case *rsa.PublicKey:
-		digest := h.Sum(nil)
 		return verifyRSA(pub, hash, digest, s1.Signature, alg)
 
 	default:

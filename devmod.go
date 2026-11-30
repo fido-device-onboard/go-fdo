@@ -16,6 +16,10 @@ import (
 	"github.com/fido-device-onboard/go-fdo/serviceinfo"
 )
 
+// maxDevmodModules bounds devmod:nummodules, which sizes an allocation before
+// any module name has been received.
+const maxDevmodModules = 65535
+
 type devmodOwnerModule struct {
 	serviceinfo.Devmod
 	Modules []string
@@ -31,7 +35,14 @@ func (d *devmodOwnerModule) HandleInfo(ctx context.Context, messageName string, 
 		if err := cbor.NewDecoder(messageBody).Decode(&numModules); err != nil {
 			return err
 		}
-		d.Modules = make([]string, numModules)
+		// nummodules may arrive after (some of) the modules: keep the ones
+		// already received. It may not be fewer than those.
+		if numModules < len(d.Modules) || numModules > maxDevmodModules {
+			return fmt.Errorf("invalid devmod nummodules %d (%d modules received)", numModules, len(d.Modules))
+		}
+		modules := make([]string, numModules)
+		copy(modules, d.Modules)
+		d.Modules = modules
 		return nil
 	case "modules":
 		return d.parseModules(messageBody)
@@ -59,19 +70,10 @@ func (d *devmodOwnerModule) parseModules(messageBody io.Reader) error {
 			return err
 		}
 
-		// Ensure Modules slice has enough capacity and length
-		requiredSize := chunk.Start + chunk.Len
-		if d.Modules == nil {
-			d.Modules = make([]string, requiredSize)
-		} else if len(d.Modules) < requiredSize {
-			newModules := make([]string, requiredSize)
-			copy(newModules, d.Modules)
-			d.Modules = newModules
-		}
-
-		// If the FDO 2.0 spec is made more clear, validate that start plus len
-		// is less than or equal to numModules.
-		if chunk.Start < 0 || chunk.Start > len(d.Modules) || chunk.Len < 0 || len(chunk.Modules) != chunk.Len {
+		// Validate the chunk before using any of its values. chunk.Len is
+		// the number of names actually decoded, so it is bounded by the
+		// message size.
+		if chunk.Start < 0 || chunk.Len < 0 || len(chunk.Modules) != chunk.Len {
 			return fmt.Errorf("invalid devmod module chunk")
 		}
 		if slices.Contains(chunk.Modules, "") {
@@ -84,6 +86,19 @@ func (d *devmodOwnerModule) parseModules(messageBody io.Reader) error {
 			chunk.Start = idx
 		}
 
+		// The chunk must continue the list without a gap. The list grows
+		// when the chunk does not fit (nummodules not received yet, or the
+		// Device sends more modules than it announced). If the FDO 2.0 spec
+		// is made more clear, validate that start plus len is less than or
+		// equal to numModules instead.
+		if chunk.Start > len(d.Modules) {
+			return fmt.Errorf("invalid devmod module chunk: start %d after %d modules", chunk.Start, len(d.Modules))
+		}
+		if end := chunk.Start + chunk.Len; end > len(d.Modules) || d.Modules == nil {
+			modules := make([]string, end)
+			copy(modules, d.Modules)
+			d.Modules = modules
+		}
 		copy(d.Modules[chunk.Start:chunk.Start+chunk.Len], chunk.Modules)
 	}
 }
