@@ -102,3 +102,28 @@ func TestSignAndVerify(t *testing.T) {
 		}
 	})
 }
+
+// A malformed ECDSA signature (wrong length for the curve) fails verification
+// instead of panicking while splitting it into r and s.
+func TestVerifyECDSASignatureLength(t *testing.T) {
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s1 := cose.Sign1[[]byte, []byte]{Payload: cbor.NewByteWrap([]byte("payload"))}
+	if err := s1.Sign(key, nil, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := s1.Verify(key.Public(), nil, nil); err != nil || !ok {
+		t.Fatalf("valid signature: ok=%v err=%v", ok, err)
+	}
+	good := s1.Signature
+	for _, n := range []int{0, 1, 2, 32, 62, 63, 66} {
+		sig := make([]byte, n) // own backing array: slicing past len must not reach good
+		copy(sig, good)
+		s1.Signature = sig
+		if ok, err := s1.Verify(key.Public(), nil, nil); ok {
+			t.Errorf("%d-byte signature verified (err=%v)", len(sig), err)
+		}
+	}
+}
