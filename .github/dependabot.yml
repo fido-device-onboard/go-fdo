@@ -4,28 +4,64 @@ updates:
     directory: /
     schedule:
       interval: monthly
+    # Delay Dependabot version-update PRs so newly released versions have
+    # time to show regressions before we pick them up. Cooldown never
+    # applies to security updates, which still open immediately.
+    cooldown:
+      default-days: 3
+      semver-major-days: 30
 
   - package-ecosystem: gomod
     directory: /examples
     schedule:
       interval: weekly
+    # Delay Dependabot version-update PRs so newly released versions have
+    # time to show regressions before we pick them up. Cooldown never
+    # applies to security updates, which still open immediately.
+    cooldown:
+      default-days: 3
+      semver-major-days: 30
 
   - package-ecosystem: gomod
     directory: /fsim
     schedule:
       interval: weekly
+    # Delay Dependabot version-update PRs so newly released versions have
+    # time to show regressions before we pick them up. Cooldown never
+    # applies to security updates, which still open immediately.
+    cooldown:
+      default-days: 3
+      semver-major-days: 30
 
   - package-ecosystem: gomod
     directory: /
     schedule:
       interval: weekly
+    # Delay Dependabot version-update PRs so newly released versions have
+    # time to show regressions before we pick them up. Cooldown never
+    # applies to security updates, which still open immediately.
+    cooldown:
+      default-days: 3
+      semver-major-days: 30
 
   - package-ecosystem: gomod
     directory: /sqlite
     schedule:
       interval: weekly
+    # Delay Dependabot version-update PRs so newly released versions have
+    # time to show regressions before we pick them up. Cooldown never
+    # applies to security updates, which still open immediately.
+    cooldown:
+      default-days: 3
+      semver-major-days: 30
 
   - package-ecosystem: gomod
     directory: /tpm
     schedule:
       interval: weekly
+    # Delay Dependabot version-update PRs so newly released versions have
+    # time to show regressions before we pick them up. Cooldown never
+    # applies to security updates, which still open immediately.
+    cooldown:
+      default-days: 3
+      semver-major-days: 30
