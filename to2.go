@@ -1543,6 +1543,9 @@ func (s *TO2Server) ownerServiceInfo(ctx context.Context, msg io.Reader) (*owner
 			if _, err := io.Copy(io.Discard, messageBody); err != nil {
 				return nil, fmt.Errorf("error discarding service info for module %q: %w", keyModule, err)
 			}
+			if err := messageBody.Close(); err != nil {
+				return nil, fmt.Errorf("error closing unchunked message body for %q: %w", key, err)
+			}
 			continue
 		}
 		if err := module.HandleInfo(ctx, messageName, messageBody); err != nil {
