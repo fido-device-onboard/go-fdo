@@ -379,21 +379,8 @@ func (c *CredentialsDevice) handleCredentialBegin(messageBody io.Reader) error {
 				if credID, ok := begin.FSIMFields[-1].(string); ok {
 					c.currentCredentialID = credID
 				}
-				if credTypeInt, ok := begin.FSIMFields[-2].(int); ok {
-					c.currentCredentialType = credTypeInt
-				} else if credTypeStr, ok := begin.FSIMFields[-2].(string); ok {
-					// Handle legacy string credential types
-					switch credTypeStr {
-					case "password":
-						c.currentCredentialType = CredentialTypePassword
-					case "secret":
-						c.currentCredentialType = CredentialTypeSecret
-					case "x509_cert":
-						c.currentCredentialType = CredentialTypeX509Cert
-					default:
-						return fmt.Errorf("unsupported credential type: %s", credTypeStr)
-					}
-				}
+				// Spec field -2 is an integer; CBOR may decode it as any Go integer type.
+				c.currentCredentialType = credentialTypeField(begin.FSIMFields[-2], 0)
 				if metadata, ok := begin.FSIMFields[-3].(map[string]any); ok {
 					c.currentMetadata = metadata
 				}
@@ -514,21 +501,8 @@ func (c *CredentialsDevice) handleResponseBegin(messageBody io.Reader) error {
 				if credID, ok := begin.FSIMFields[-1].(string); ok {
 					c.currentCredentialID = credID
 				}
-				if credTypeInt, ok := begin.FSIMFields[-2].(int); ok {
-					c.currentCredentialType = credTypeInt
-				} else if credTypeStr, ok := begin.FSIMFields[-2].(string); ok {
-					// Handle legacy string credential types
-					switch credTypeStr {
-					case "password":
-						c.currentCredentialType = CredentialTypePassword
-					case "secret":
-						c.currentCredentialType = CredentialTypeSecret
-					case "x509_cert":
-						c.currentCredentialType = CredentialTypeX509Cert
-					default:
-						return fmt.Errorf("unsupported credential type: %s", credTypeStr)
-					}
-				}
+				// Spec field -2 is an integer; CBOR may decode it as any Go integer type.
+				c.currentCredentialType = credentialTypeField(begin.FSIMFields[-2], 0)
 				if metadata, ok := begin.FSIMFields[-3].(map[string]any); ok {
 					c.currentMetadata = metadata
 				}

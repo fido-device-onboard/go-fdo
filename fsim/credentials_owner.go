@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 
 	"github.com/fido-device-onboard/go-fdo/cbor"
 	"github.com/fido-device-onboard/go-fdo/fsim/chunking"
@@ -48,7 +49,7 @@ type CredentialsOwner struct {
 	// Registered Credentials state
 	currentPubkeyRequestIndex int                     // Current pubkey request being processed
 	pubkeyReceiver            *chunking.ChunkReceiver // Receiver for pubkey from device
-	currentPubkeyID           int
+	currentPubkeyID           string
 	currentPubkeyType         int
 	currentPubkeyMetadata     map[string]any
 	currentPubkeyData         []byte
@@ -57,7 +58,7 @@ type CredentialsOwner struct {
 
 	// Enrolled Credentials state (owner receives request, sends response)
 	enrollmentReceiver       *chunking.ChunkReceiver // Receiver for enrollment request from device
-	currentEnrollmentID      int
+	currentEnrollmentID      string
 	currentEnrollmentType    int
 	currentEnrollmentMeta    map[string]any
 	currentEnrollmentData    []byte
@@ -75,16 +76,98 @@ type PublicKeyRequest struct {
 
 // ProvisionedCredential represents a credential to provision to the device.
 type ProvisionedCredential struct {
-	CredentialID   int            // Required: unique identifier for this credential
+	ID             string         // Credential ID sent to the device (field -1); e.g. "admin-password"
+	Type           int            // Credential type (field -2): CredentialTypePassword, CredentialTypeSecret, ...
+	CredentialID   int            // Deprecated: legacy single number, used as type when Type is 0 and in the ID when ID is empty
 	CredentialData []byte         // Required: serialized credential data (CBOR)
 	Metadata       map[string]any // Optional: type-specific metadata
 	HashAlg        string         // Optional: hash algorithm for verification
 	EndpointURL    string         // Optional: service endpoint URL where credential is used
 }
 
+// id returns the credential ID (spec field -1, a text string).
+func (p ProvisionedCredential) id() string {
+	if p.ID != "" {
+		return p.ID
+	}
+	return fmt.Sprintf("credential-%d", p.CredentialID)
+}
+
+// credType returns the credential type (spec field -2, an integer).
+func (p ProvisionedCredential) credType() int {
+	if p.Type != 0 {
+		return p.Type
+	}
+	return p.CredentialID
+}
+
+// credentialIDField decodes spec field -1 (credential ID, a text string). Integers from
+// older peers are rendered as "credential-<n>".
+func credentialIDField(v any) string {
+	switch t := v.(type) {
+	case string:
+		return t
+	case nil:
+		return ""
+	default:
+		if n, ok := toInt(v); ok {
+			return fmt.Sprintf("credential-%d", n)
+		}
+		return fmt.Sprint(v)
+	}
+}
+
+// credentialTypeField decodes spec field -2 (credential type, an integer). CBOR integers
+// may decode as any Go integer type; legacy peers may send the type name.
+func credentialTypeField(v any, def int) int {
+	if n, ok := toInt(v); ok {
+		return n
+	}
+	if name, ok := v.(string); ok {
+		for id, n := range CredentialTypeNames {
+			if n == name {
+				return id
+			}
+		}
+	}
+	return def
+}
+
+func toInt(v any) (int, bool) {
+	switch n := v.(type) {
+	case int:
+		return n, true
+	case int8:
+		return int(n), true
+	case int16:
+		return int(n), true
+	case int32:
+		return int(n), true
+	case int64:
+		return int(n), true
+	case uint:
+		if n > math.MaxInt32 {
+			return 0, false
+		}
+		return int(n), true
+	case uint8:
+		return int(n), true
+	case uint16:
+		return int(n), true
+	case uint32:
+		return int(n), true
+	case uint64:
+		if n > math.MaxInt32 {
+			return 0, false
+		}
+		return int(n), true
+	}
+	return 0, false
+}
+
 // enrollmentResponseInfo holds info about a pending enrollment response to send
 type enrollmentResponseInfo struct {
-	CredentialID   int
+	CredentialID   string
 	CredentialType int
 	ResponseData   []byte
 	Metadata       map[string]any
@@ -115,14 +198,14 @@ func (c *CredentialsOwner) Transition(active bool) error {
 		// Reset registered credentials state
 		c.currentPubkeyRequestIndex = 0
 		c.pubkeyReceiver = nil
-		c.currentPubkeyID = 0
+		c.currentPubkeyID = ""
 		c.currentPubkeyType = 0
 		c.currentPubkeyMetadata = nil
 		c.currentPubkeyData = nil
 		c.pendingPubkeyResult = nil
 		// Reset enrolled credentials state
 		c.enrollmentReceiver = nil
-		c.currentEnrollmentID = 0
+		c.currentEnrollmentID = ""
 		c.currentEnrollmentType = 0
 		c.currentEnrollmentMeta = nil
 		c.currentEnrollmentData = nil
@@ -157,8 +240,8 @@ func (c *CredentialsOwner) Yield(ctx context.Context, producer *serviceinfo.Prod
 		// Create sender for response
 		sender := chunking.NewChunkSender("response", resp.ResponseData)
 		sender.BeginFields.FSIMFields = make(map[int]any)
-		sender.BeginFields.FSIMFields[-1] = "credential-" + fmt.Sprintf("%d", resp.CredentialID)
-		sender.BeginFields.FSIMFields[-2] = resp.CredentialID
+		sender.BeginFields.FSIMFields[-1] = resp.CredentialID
+		sender.BeginFields.FSIMFields[-2] = resp.CredentialType
 		if resp.Metadata != nil {
 			sender.BeginFields.FSIMFields[-3] = resp.Metadata
 		}
@@ -227,8 +310,8 @@ func (c *CredentialsOwner) produceInfo(ctx context.Context, producer *serviceinf
 		if c.credentialSender == nil {
 			c.credentialSender = chunking.NewChunkSender("credential", cred.CredentialData)
 			c.credentialSender.BeginFields.FSIMFields = make(map[int]any)
-			c.credentialSender.BeginFields.FSIMFields[-1] = cred.CredentialID
-			c.credentialSender.BeginFields.FSIMFields[-2] = cred.CredentialID
+			c.credentialSender.BeginFields.FSIMFields[-1] = cred.id()
+			c.credentialSender.BeginFields.FSIMFields[-2] = cred.credType()
 			if cred.Metadata != nil {
 				c.credentialSender.BeginFields.FSIMFields[-3] = cred.Metadata
 			}
@@ -240,8 +323,8 @@ func (c *CredentialsOwner) produceInfo(ctx context.Context, producer *serviceinf
 			}
 			c.sendingCredential = true
 			slog.Debug("[fdo.credentials] Starting credential provisioning",
-				"credential_id", cred.CredentialID,
-				"credential_type", cred.CredentialID,
+				"credential_id", cred.id(),
+				"credential_type", cred.credType(),
 				"endpoint_url", cred.EndpointURL,
 				"size", len(cred.CredentialData))
 		}
@@ -323,8 +406,8 @@ func (c *CredentialsOwner) produceInfo(ctx context.Context, producer *serviceinf
 		// Create sender for response
 		sender := chunking.NewChunkSender("response", resp.ResponseData)
 		sender.BeginFields.FSIMFields = make(map[int]any)
-		sender.BeginFields.FSIMFields[-1] = "credential-" + fmt.Sprintf("%d", resp.CredentialID)
-		sender.BeginFields.FSIMFields[-2] = resp.CredentialID
+		sender.BeginFields.FSIMFields[-1] = resp.CredentialID
+		sender.BeginFields.FSIMFields[-2] = resp.CredentialType
 		if resp.Metadata != nil {
 			sender.BeginFields.FSIMFields[-3] = resp.Metadata
 		}
@@ -424,13 +507,13 @@ func (c *CredentialsOwner) receive(ctx context.Context, messageName string, mess
 		cred := c.credentials[c.currentCredentialIndex]
 		if result.StatusCode == 0 {
 			slog.Info("[fdo.credentials] Credential provisioned successfully",
-				"credential_id", cred.CredentialID,
-				"credential_type", cred.CredentialID,
+				"credential_id", cred.id(),
+				"credential_type", cred.credType(),
 				"message", result.Message)
 		} else {
 			slog.Warn("[fdo.credentials] Credential provisioning failed",
-				"credential_id", cred.CredentialID,
-				"credential_type", cred.CredentialID,
+				"credential_id", cred.id(),
+				"credential_type", cred.credType(),
 				"status", result.StatusCode,
 				"message", result.Message)
 		}
@@ -489,23 +572,8 @@ func (c *CredentialsOwner) handlePubkeyBegin(messageBody io.Reader) error {
 			PayloadName: "pubkey",
 			OnBegin: func(begin chunking.BeginMessage) error {
 				// Extract FSIM-specific fields
-				if credIDInt, ok := begin.FSIMFields[-1].(int); ok {
-					c.currentPubkeyID = credIDInt
-				} else if _, ok := begin.FSIMFields[-1].(string); ok {
-					// Handle legacy string credential IDs
-					c.currentPubkeyID = CredentialTypeSSHPublicKey
-				}
-				if credTypeInt, ok := begin.FSIMFields[-2].(int); ok {
-					c.currentPubkeyType = credTypeInt
-				} else if credTypeStr, ok := begin.FSIMFields[-2].(string); ok {
-					// Handle legacy string credential types
-					switch credTypeStr {
-					case "ssh_public_key":
-						c.currentPubkeyType = CredentialTypeSSHPublicKey
-					default:
-						c.currentPubkeyType = CredentialTypeSSHPublicKey
-					}
-				}
+				c.currentPubkeyID = credentialIDField(begin.FSIMFields[-1])
+				c.currentPubkeyType = credentialTypeField(begin.FSIMFields[-2], CredentialTypeSSHPublicKey)
 				if metadata, ok := begin.FSIMFields[-3].(map[string]any); ok {
 					c.currentPubkeyMetadata = metadata
 				}
@@ -554,7 +622,7 @@ func (c *CredentialsOwner) handlePubkeyEnd(ctx context.Context, messageBody io.R
 	var resultMessage string
 	if c.OnPublicKeyReceived != nil {
 		if err := c.OnPublicKeyReceived(
-			fmt.Sprintf("credential-%d", c.currentPubkeyID),
+			c.currentPubkeyID,
 			c.currentPubkeyType,
 			pubkeyData,
 			c.currentPubkeyMetadata,
@@ -583,7 +651,7 @@ func (c *CredentialsOwner) handlePubkeyEnd(ctx context.Context, messageBody io.R
 
 	// Reset state for next public key request
 	c.pubkeyReceiver = nil
-	c.currentPubkeyID = 0
+	c.currentPubkeyID = ""
 	c.currentPubkeyType = 0
 	c.currentPubkeyMetadata = nil
 	c.currentPubkeyData = nil
@@ -614,23 +682,8 @@ func (c *CredentialsOwner) handleRequestBegin(messageBody io.Reader) error {
 			PayloadName: "request",
 			OnBegin: func(begin chunking.BeginMessage) error {
 				// Extract FSIM-specific fields
-				if credIDInt, ok := begin.FSIMFields[-1].(int); ok {
-					c.currentEnrollmentID = credIDInt
-				} else if _, ok := begin.FSIMFields[-1].(string); ok {
-					// Handle legacy string credential IDs
-					c.currentEnrollmentID = CredentialTypeX509Cert
-				}
-				if credTypeInt, ok := begin.FSIMFields[-2].(int); ok {
-					c.currentEnrollmentType = credTypeInt
-				} else if credTypeStr, ok := begin.FSIMFields[-2].(string); ok {
-					// Handle legacy string credential types
-					switch credTypeStr {
-					case "x509_cert":
-						c.currentEnrollmentType = CredentialTypeX509Cert
-					default:
-						c.currentEnrollmentType = CredentialTypeX509Cert
-					}
-				}
+				c.currentEnrollmentID = credentialIDField(begin.FSIMFields[-1])
+				c.currentEnrollmentType = credentialTypeField(begin.FSIMFields[-2], CredentialTypeX509Cert)
 				if metadata, ok := begin.FSIMFields[-3].(map[string]any); ok {
 					c.currentEnrollmentMeta = metadata
 				}
@@ -678,7 +731,7 @@ func (c *CredentialsOwner) handleRequestEnd(ctx context.Context, messageBody io.
 	// Invoke callback if provided
 	if c.OnEnrollmentRequest != nil {
 		responseData, responseMeta, err := c.OnEnrollmentRequest(
-			fmt.Sprintf("credential-%d", c.currentEnrollmentID),
+			c.currentEnrollmentID,
 			c.currentEnrollmentType,
 			requestData,
 			c.currentEnrollmentMeta,
@@ -734,7 +787,7 @@ func (c *CredentialsOwner) handleResponseResult(messageBody io.Reader) error {
 	}
 
 	// Reset enrollment state
-	c.currentEnrollmentID = 0
+	c.currentEnrollmentID = ""
 	c.currentEnrollmentType = 0
 	c.currentEnrollmentMeta = nil
 	c.currentEnrollmentData = nil
